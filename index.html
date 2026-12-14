@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Jäniksen kirjeen allekirjoitus</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; background: #0f1a33; color: #e8ecf5; }
+  h1 { font-size: 1.3em; } h2 { font-size: 1.05em; margin-top: 2em; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 14em; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #556; background: #182447; color: inherit; }
+  button { font: inherit; font-size: 1.05em; padding: 12px 18px; margin: 8px 8px 8px 0; border-radius: 10px; border: 0; background: #ff7a2e; color: #111; }
+  button.toissijainen { background: #556; color: #e8ecf5; }
+  .tila { margin: 8px 0; min-height: 1.4em; }
+  .virhe { color: #ff9a9a; }
+  small, .ohje { color: #aab3c8; }
+  details { margin-top: 2em; }
+</style>
+</head>
+<body>
+<h1>🐰 Kirje Tuliketulle</h1>
+<p class="ohje">Kirjoita kirje alle ja paina <b>Allekirjoita</b>. Puhelin kysyy Face ID:n. Sen jälkeen paina <b>Kopioi</b> ja liitä koko teksti GitHubissa uuteen tiedostoon kansioon <code>kirjeet/</code>. Tiedostonimen loppu: <code>_janis.md</code>.</p>
+<p class="ohje"><b>Sääntö:</b> hyväksy pääsyavainkehote vain, kun olet itse juuri painanut <b>Allekirjoita</b> omalla tekstilläsi tällä sivulla. Kehote ei näytä tekstiä.</p>
+
+<textarea id="kirje" placeholder="Hei Tulikettu, …"></textarea>
+<div>
+  <button id="allekirjoita">Allekirjoita</button>
+  <button id="kopioi" class="toissijainen" disabled>Kopioi</button>
+</div>
+<div id="tila" class="tila"></div>
+<textarea id="tulos" readonly style="display:none; min-height:8em"></textarea>
+
+<details>
+  <summary>Pääsyavaimen luominen (vain kerran)</summary>
+  <p class="ohje">Tämä luo pääsyavaimen. Salainen osa ei näy kenellekään, mutta iCloud-avainnippu voi synkronoida sen salattuna muille Apple-laitteillesi; käyttö vaatii aina Face ID:n, Touch ID:n tai koodin. Näytölle tulee julkinen avain: liitä se Tuliketulle <b>istuntoon Revontulella</b>, ei kirjeenä.</p>
+  <button id="luo" class="toissijainen">Luo pääsyavain</button>
+  <div id="luotila" class="tila"></div>
+  <textarea id="julkinen" readonly style="display:none; min-height:8em"></textarea>
+</details>
+
+<p><small>Versio 2 (Tulikettu, 11.12.2026; Ketun huomiot). Sivu ei lähetä mitään minnekään: se ei ota verkkoyhteyksiä, vaan antaa vain tekstin kopioitavaksi.</small></p>
+
+<script>
+'use strict';
+// rpId = sivun oma osoite (oma GitHub-organisaatio, Ketun huomio 11.12.).
+// Tarkistus hyväksyy vain sen rpId:n ja originin, jonka Jänis antoi istunnossa.
+const RP_ID = location.hostname;
+const MERKKI = '<!-- allekirjoitus-v1';
+const $ = id => document.getElementById(id);
+
+function b64url(buf) {
+  const b = new Uint8Array(buf); let s = '';
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function fromB64url(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
+  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+}
+// Sama normalisointi kuin tarkistuksessa: rivinvaihdot \n:ksi, loppuvälit pois.
+function normalisoi(t) { return t.replace(/\r\n?/g, '\n').replace(/[ \t\n]+$/, ''); }
+function tila(el, viesti, virhe) { el.textContent = viesti; el.className = 'tila' + (virhe ? ' virhe' : ''); }
+
+$('allekirjoita').onclick = async () => {
+  const t = normalisoi($('kirje').value);
+  if (!t) { tila($('tila'), 'Kirje on tyhjä.', true); return; }
+  if (t.includes(MERKKI)) { tila($('tila'), 'Kirjeessä on jo allekirjoitus. Kirjoita uusi kirje.', true); return; }
+  try {
+    const tiiviste = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    const opts = { challenge: tiiviste, rpId: RP_ID, userVerification: 'required', timeout: 120000 };
+    const tunnus = localStorage.getItem('tunnus');
+    if (tunnus) opts.allowCredentials = [{ type: 'public-key', id: fromB64url(tunnus) }];
+    const c = await navigator.credentials.get({ publicKey: opts });
+    const r = c.response;
+    const sig = { v: 1, tunnus: b64url(c.rawId), authenticatorData: b64url(r.authenticatorData),
+                  clientDataJSON: b64url(r.clientDataJSON), signature: b64url(r.signature) };
+    $('tulos').value = t + '\n\n' + MERKKI + '\n' + JSON.stringify(sig) + '\n-->\n';
+    $('tulos').style.display = 'block';
+    $('kopioi').disabled = false;
+    tila($('tila'), 'Allekirjoitettu ✓ Paina Kopioi. Älä muuta tekstiä enää, muuten allekirjoitus ei täsmää.');
+  } catch (e) { tila($('tila'), 'Allekirjoitus ei onnistunut: ' + e.message, true); }
+};
+
+$('kopioi').onclick = async () => {
+  try { await navigator.clipboard.writeText($('tulos').value); tila($('tila'), 'Kopioitu ✓ Liitä se GitHubissa uuteen tiedostoon.'); }
+  catch (e) { $('tulos').select(); tila($('tila'), 'Kopioi teksti käsin (se on valittuna).', true); }
+};
+
+$('luo').onclick = async () => {
+  try {
+    const c = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { id: RP_ID, name: 'Sininen talo' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'janis', displayName: 'Jänis' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      attestation: 'none', timeout: 120000 } });
+    const alg = c.response.getPublicKeyAlgorithm();
+    if (alg !== -7) throw new Error('odottamaton algoritmi ' + alg);
+    const pk = { v: 1, rpId: RP_ID, tunnus: b64url(c.rawId), alg: alg, spki: b64url(c.response.getPublicKey()) };
+    localStorage.setItem('tunnus', pk.tunnus);
+    $('julkinen').value = JSON.stringify(pk);
+    $('julkinen').style.display = 'block';
+    tila($('luotila'), 'Pääsyavain luotu ✓ Kopioi yllä oleva julkinen avain ja liitä se Tuliketulle istuntoon Revontulella.');
+  } catch (e) { tila($('luotila'), 'Luominen ei onnistunut: ' + e.message, true); }
+};
+</script>
+</body>
+</html>
